@@ -1,0 +1,160 @@
+
+import React, { useState, useRef } from 'react';
+import { UploadCloud, Loader2, CheckCircle, XCircle, Image as ImageIcon } from 'lucide-react';
+import { parseReceipt } from '../services/gemini';
+import { storageService } from '../services/storage';
+import { Category, OCRResult } from '../types';
+
+interface ReceiptUploaderProps {
+  onExpenseAdded: () => void;
+  currency: string;
+}
+
+export const ReceiptUploader: React.FC<ReceiptUploaderProps> = ({ onExpenseAdded, currency }) => {
+  const [isDragging, setIsDragging] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [parsedData, setParsedData] = useState<OCRResult | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [formState, setFormState] = useState({
+    merchant: '',
+    amount: '',
+    date: '',
+    category: Category.OTHER,
+  });
+
+  const processFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setError('Please upload an image file (JPG, PNG).');
+      return;
+    }
+    setError(null);
+    setIsLoading(true);
+    setParsedData(null);
+
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      const base64 = e.target?.result as string;
+      setPreviewUrl(base64);
+      try {
+        const result = await parseReceipt(base64);
+        setParsedData(result);
+        setFormState({
+          merchant: result.merchant,
+          amount: result.amount.toString(),
+          date: result.date,
+          category: (result.category as Category) || Category.OTHER,
+        });
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); };
+  const handleDragLeave = () => { setIsDragging(false); };
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault(); setIsDragging(false);
+    if (e.dataTransfer.files?.[0]) processFile(e.dataTransfer.files[0]);
+  };
+
+  const handleSave = async () => {
+    if (!formState.merchant || !formState.amount) return;
+    
+    try {
+      await storageService.addExpense({
+        merchant: formState.merchant,
+        amount: parseFloat(formState.amount),
+        date: formState.date,
+        category: formState.category,
+        items: parsedData?.items,
+        receiptUrl: previewUrl || undefined,
+      });
+
+      onExpenseAdded();
+      setPreviewUrl(null);
+      setParsedData(null);
+      setFormState({ merchant: '', amount: '', date: '', category: Category.OTHER });
+    } catch (err) {
+      setError('Failed to save expense.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold text-gray-900">Upload Receipt</h2>
+        <p className="text-gray-500">AI-powered parsing will extract details automatically.</p>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="space-y-4">
+          <div
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            onClick={() => fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-xl p-10 text-center cursor-pointer transition-all duration-200
+              ${isDragging ? 'border-indigo-500 bg-indigo-50' : 'border-gray-300 hover:border-indigo-400 hover:bg-gray-50'}
+              ${isLoading ? 'opacity-50 pointer-events-none' : ''}`}
+          >
+            <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={(e) => e.target.files?.[0] && processFile(e.target.files[0])}/>
+            {isLoading ? (
+              <div className="flex flex-col items-center py-4">
+                <Loader2 className="animate-spin text-indigo-600 mb-3" size={48} />
+                <p className="text-indigo-600 font-medium">Analyzing receipt...</p>
+              </div>
+            ) : previewUrl ? (
+               <div className="relative">
+                 <img src={previewUrl} alt="Preview" className="max-h-64 mx-auto rounded-lg shadow-md" />
+                 <div className="mt-4 flex justify-center">
+                   <button onClick={(e) => { e.stopPropagation(); setPreviewUrl(null); }} className="text-sm text-red-600 hover:text-red-700 font-medium flex items-center gap-1"><XCircle size={16} /> Remove</button>
+                 </div>
+               </div>
+            ) : (
+              <div className="py-4">
+                <div className="bg-indigo-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 text-indigo-600"><UploadCloud size={32} /></div>
+                <p className="text-lg font-semibold text-gray-700">Click or Drag receipt here</p>
+              </div>
+            )}
+          </div>
+          {error && <div className="p-4 bg-red-50 text-red-700 rounded-lg flex items-center gap-2"><XCircle size={20} />{error}</div>}
+        </div>
+
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+           <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><ImageIcon size={20} className="text-indigo-500" /> Expense Details</h3>
+           {parsedData || formState.merchant ? (
+             <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Merchant</label>
+                  <input type="text" value={formState.merchant} onChange={(e) => setFormState({ ...formState, merchant: e.target.value })} className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div><label className="block text-sm font-medium text-gray-700 mb-1">Date</label><input type="date" value={formState.date} onChange={(e) => setFormState({ ...formState, date: e.target.value })} className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" /></div>
+                  <div><label className="block text-sm font-medium text-gray-700 mb-1">Amount ({currency})</label><input type="number" step="0.01" value={formState.amount} onChange={(e) => setFormState({ ...formState, amount: e.target.value })} className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" /></div>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                  <select value={formState.category} onChange={(e) => setFormState({ ...formState, category: e.target.value as Category })} className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500">
+                    {Object.values(Category).map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div className="pt-4">
+                  <button onClick={handleSave} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 px-4 rounded-lg font-semibold shadow-md flex items-center justify-center gap-2"><CheckCircle size={20} /> Confirm & Save</button>
+                </div>
+             </div>
+           ) : (
+             <div className="h-full flex flex-col items-center justify-center text-gray-400 space-y-2 min-h-[300px]">
+                <p>Upload a receipt to auto-fill details</p>
+                <button onClick={() => setFormState({...formState, merchant: 'New Expense'})} className="text-indigo-600 text-sm font-medium hover:underline">Or enter manually</button>
+             </div>
+           )}
+        </div>
+      </div>
+    </div>
+  );
+};

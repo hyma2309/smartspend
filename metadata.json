@@ -1,0 +1,5 @@
+{
+  "name": "Copy of SmartSpend - AI Expense Tracker",
+  "description": "A smart expense tracker featuring AI-powered receipt parsing, budget management, and interactive analytics using React, Tailwind, and Gemini 2.5 Flash.",
+  "requestFramePermissions": []
+}
